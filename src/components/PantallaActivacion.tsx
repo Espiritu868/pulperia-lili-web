@@ -2,6 +2,7 @@
 
 import { useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import BotonInstalarPWA from "@/components/BotonInstalarPWA";
 import {
   DESTINATARIOS_OTP_AUTORIZADOS,
   type CorreoOtpAutorizado,
@@ -158,7 +159,11 @@ export default function PantallaActivacion() {
           )}
 
           {paso === "SOLICITAR" ? (
-            <form onSubmit={manejarSolicitarCodigo} className="space-y-6">
+            <div className="space-y-6">
+              {/* Sugerencia inteligente de instalar la PWA antes de activar */}
+              <BotonInstalarPWA />
+
+              <form onSubmit={manejarSolicitarCodigo} className="space-y-6">
               {/* Campo 1: Nombre del celular */}
               <div className="space-y-2">
                 <label
@@ -273,7 +278,8 @@ export default function PantallaActivacion() {
                   ? "Enviando solicitud..."
                   : "Solicitar código de permiso"}
               </button>
-            </form>
+              </form>
+            </div>
           ) : (
             <form onSubmit={manejarVerificarCodigo} className="space-y-6">
               {/* Confirmación clara de dispositivo y correo destinatario */}
