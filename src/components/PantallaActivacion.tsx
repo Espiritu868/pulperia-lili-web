@@ -2,6 +2,10 @@
 
 import { useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import {
+  DESTINATARIOS_OTP_AUTORIZADOS,
+  type CorreoOtpAutorizado,
+} from "@/lib/otp-destinatarios";
 
 type PasoActivacion = "SOLICITAR" | "VERIFICAR";
 
@@ -9,10 +13,17 @@ export default function PantallaActivacion() {
   const router = useRouter();
   const [paso, setPaso] = useState<PasoActivacion>("SOLICITAR");
   const [nombreDispositivo, setNombreDispositivo] = useState("");
+  const [correoDestino, setCorreoDestino] = useState<CorreoOtpAutorizado>(
+    DESTINATARIOS_OTP_AUTORIZADOS[0].correo
+  );
   const [codigo, setCodigo] = useState("");
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
+
+  const destinatarioSeleccionado =
+    DESTINATARIOS_OTP_AUTORIZADOS.find((d) => d.correo === correoDestino) ??
+    DESTINATARIOS_OTP_AUTORIZADOS[0];
 
   async function manejarSolicitarCodigo(e: FormEvent) {
     e.preventDefault();
@@ -30,7 +41,10 @@ export default function PantallaActivacion() {
       const res = await fetch("/api/auth/solicitar-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nombreDispositivo: nombreLimpio }),
+        body: JSON.stringify({
+          nombreDispositivo: nombreLimpio,
+          correoDestino,
+        }),
       });
 
       const datos = (await res.json()) as { ok?: boolean; mensaje?: string };
@@ -46,9 +60,6 @@ export default function PantallaActivacion() {
       setNombreDispositivo(nombreLimpio);
       setCodigo("");
       setPaso("VERIFICAR");
-      setMensajeExito(
-        "¡Listo! Se envió un código de 6 números al correo del administrador."
-      );
     } catch {
       setError(
         "No hubo conexión con el servidor. Verifica tu internet e intenta otra vez."
@@ -121,7 +132,7 @@ export default function PantallaActivacion() {
             Pulpería Lili
           </h1>
           <p className="mt-1.5 text-base text-slate-100 font-medium">
-             Dispositivo pendiente de permiso
+            Dispositivo pendiente de permiso
           </p>
         </header>
 
@@ -136,7 +147,7 @@ export default function PantallaActivacion() {
             </div>
           )}
 
-          {/* Mensaje informativo / éxito */}
+          {/* Mensaje de éxito al activar */}
           {mensajeExito && !error && (
             <div
               role="status"
@@ -148,7 +159,8 @@ export default function PantallaActivacion() {
 
           {paso === "SOLICITAR" ? (
             <form onSubmit={manejarSolicitarCodigo} className="space-y-6">
-              <div className="space-y-2.5">
+              {/* Campo 1: Nombre del celular */}
+              <div className="space-y-2">
                 <label
                   htmlFor="nombreDispositivo"
                   className="block text-xl font-extrabold text-primario"
@@ -173,6 +185,85 @@ export default function PantallaActivacion() {
                 />
               </div>
 
+              {/* Campo 2: Selector de destinatario autorizado */}
+              <div className="space-y-3">
+                <p
+                  id="label-correo-destino"
+                  className="block text-xl font-extrabold text-primario"
+                >
+                  ¿A qué correo enviamos el código?
+                </p>
+
+                <div
+                  role="radiogroup"
+                  aria-labelledby="label-correo-destino"
+                  className="grid grid-cols-1 gap-3"
+                >
+                  {DESTINATARIOS_OTP_AUTORIZADOS.map((opcion) => {
+                    const seleccionado = correoDestino === opcion.correo;
+
+                    return (
+                      <button
+                        key={opcion.correo}
+                        type="button"
+                        role="radio"
+                        aria-checked={seleccionado}
+                        disabled={cargando}
+                        onClick={() => setCorreoDestino(opcion.correo)}
+                        className={`w-full rounded-2xl p-4 text-left transition flex items-center gap-3.5 ${
+                          seleccionado
+                            ? "bg-primario text-white border-2 border-acento ring-4 ring-acento/25 shadow-md"
+                            : "bg-white hover:bg-slate-50 text-slate-900 border-2 border-slate-300"
+                        }`}
+                      >
+                        {/* Indicador visual grande de selección */}
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${
+                            seleccionado
+                              ? "bg-acento border-acento text-slate-950"
+                              : "border-slate-400 bg-white"
+                          }`}
+                        >
+                          {seleccionado && (
+                            <svg
+                              viewBox="0 0 20 20"
+                              fill="currentColor"
+                              className="h-4 w-4"
+                            >
+                              <path
+                                fillRule="evenodd"
+                                d="M16.704 5.29a1 1 0 0 1 .006 1.414l-7.25 7.3a1 1 0 0 1-1.42 0l-3.75-3.775a1 1 0 1 1 1.42-1.41l3.04 3.06 6.54-6.585a1 1 0 0 1 1.414-.004Z"
+                                clipRule="evenodd"
+                              />
+                            </svg>
+                          )}
+                        </span>
+
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={`block text-lg font-extrabold leading-tight ${
+                              seleccionado ? "text-white" : "text-primario"
+                            }`}
+                          >
+                            {opcion.etiqueta}
+                          </span>
+                          <span
+                            className={`block text-xs sm:text-sm mt-0.5 break-all ${
+                              seleccionado
+                                ? "text-slate-100 font-medium"
+                                : "text-slate-600"
+                            }`}
+                          >
+                            {opcion.correo}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <button
                 type="submit"
                 disabled={cargando}
@@ -185,13 +276,26 @@ export default function PantallaActivacion() {
             </form>
           ) : (
             <form onSubmit={manejarVerificarCodigo} className="space-y-6">
-              <div className="rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-center">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
-                  Activando para
-                </span>
-                <strong className="text-lg font-extrabold text-primario">
-                  {nombreDispositivo}
-                </strong>
+              {/* Confirmación clara de dispositivo y correo destinatario */}
+              <div
+                role="status"
+                className="rounded-2xl bg-amber-50 border-2 border-acento p-4 text-center space-y-1.5"
+              >
+                <p className="text-sm text-slate-700">
+                  Activando:{" "}
+                  <strong className="font-extrabold text-primario">
+                    {nombreDispositivo}
+                  </strong>
+                </p>
+                <p className="text-base text-slate-900 leading-snug">
+                  Código enviado a{" "}
+                  <strong className="font-extrabold text-primario break-all block mt-0.5">
+                    {destinatarioSeleccionado.correo}
+                  </strong>
+                  <span className="text-xs font-semibold text-slate-600">
+                    ({destinatarioSeleccionado.etiqueta})
+                  </span>
+                </p>
               </div>
 
               <div className="space-y-2.5">
@@ -202,7 +306,7 @@ export default function PantallaActivacion() {
                   Escribe el código de 6 números
                 </label>
                 <p className="text-sm text-slate-600 text-center">
-                  Pídeselo al administrador (dura 10 minutos).
+                  Revisa esa bandeja de correo (el código dura 10 minutos).
                 </p>
                 <input
                   id="codigoOtp"

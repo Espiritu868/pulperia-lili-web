@@ -1,8 +1,13 @@
 import nodemailer from "nodemailer";
+import {
+  obtenerDestinatarioOtpAutorizado,
+  type CorreoOtpAutorizado,
+} from "@/lib/otp-destinatarios";
 
 export interface EnviarCorreoOTPParams {
   codigo: string;
   nombreDispositivo: string;
+  correoDestino: CorreoOtpAutorizado;
 }
 
 function escaparHtml(texto: string): string {
@@ -36,15 +41,19 @@ function crearTransporter() {
 export async function enviarCorreoOTP({
   codigo,
   nombreDispositivo,
+  correoDestino,
 }: EnviarCorreoOTPParams): Promise<void> {
-  const destinatario = process.env.OTP_ADMIN_EMAIL;
+  const destinatarioAutorizado =
+    obtenerDestinatarioOtpAutorizado(correoDestino);
   const remitente = process.env.SMTP_USER;
 
-  if (!destinatario) {
+  if (!destinatarioAutorizado) {
     throw new Error(
-      "Falta la variable de entorno OTP_ADMIN_EMAIL con el destinatario administrador."
+      "El correo de destino no pertenece a la lista blanca de destinatarios OTP autorizados."
     );
   }
+
+  const destinatario = destinatarioAutorizado.correo;
 
   const transporter = crearTransporter();
   const codigoSeguro = escaparHtml(codigo.trim());

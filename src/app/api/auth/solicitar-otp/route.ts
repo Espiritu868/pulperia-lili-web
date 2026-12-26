@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { enviarCorreoOTP } from "@/lib/mailer";
+import { obtenerDestinatarioOtpAutorizado } from "@/lib/otp-destinatarios";
 
 const EXPIRACION_OTP_MINUTOS = 10;
 
@@ -24,6 +25,13 @@ export async function POST(request: Request) {
       ? (body as { nombreDispositivo: string }).nombreDispositivo
       : "";
 
+  const rawCorreoDestino =
+    typeof body === "object" &&
+    body !== null &&
+    "correoDestino" in body
+      ? (body as { correoDestino: unknown }).correoDestino
+      : undefined;
+
   const nombreDispositivo = rawNombre.trim().replace(/\s+/g, " ");
 
   if (nombreDispositivo.length < 3 || nombreDispositivo.length > 100) {
@@ -32,6 +40,21 @@ export async function POST(request: Request) {
         ok: false,
         mensaje:
           "Escribe un nombre válido para identificar este celular (entre 3 y 100 caracteres).",
+      },
+      { status: 400 }
+    );
+  }
+
+  // Validación estricta contra la lista blanca en el servidor (400 Bad Request si no coincide)
+  const destinatarioAutorizado =
+    obtenerDestinatarioOtpAutorizado(rawCorreoDestino);
+
+  if (!destinatarioAutorizado) {
+    return NextResponse.json(
+      {
+        ok: false,
+        mensaje:
+          "El correo seleccionado no está autorizado para recibir códigos de permiso.",
       },
       { status: 400 }
     );
@@ -76,10 +99,11 @@ export async function POST(request: Request) {
 
     otpCreadoId = nuevoOtp.id;
 
-    // 4. Enviar el código exclusivamente al correo administrador (NUNCA en la respuesta HTTP)
+    // 4. Enviar el código exclusivamente al correo canónico validado en la lista blanca
     await enviarCorreoOTP({
       codigo,
       nombreDispositivo,
+      correoDestino: destinatarioAutorizado.correo,
     });
 
     return NextResponse.json({ ok: true }, { status: 200 });
@@ -98,7 +122,7 @@ export async function POST(request: Request) {
       {
         ok: false,
         mensaje:
-          "No se pudo enviar el código de permiso al administrador en este momento. Intenta de nuevo en unos segundos.",
+          "No se pudo enviar el código de permiso en este momento. Intenta de nuevo en unos segundos.",
       },
       { status: 500 }
     );
