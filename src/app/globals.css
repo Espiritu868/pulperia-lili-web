@@ -1,0 +1,20 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primario: #084C83;
+  --color-acento: #F5A623;
+  --color-peligro: #BA2D33;
+  --color-fondo: #F8FAFC;
+  --color-tarjeta: #FFFFFF;
+}
+
+html,
+body {
+  background-color: var(--color-fondo);
+  color: #0f172a;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}

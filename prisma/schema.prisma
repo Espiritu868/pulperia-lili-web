@@ -1,0 +1,35 @@
+datasource db {
+  provider = "sqlserver"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Producto {
+  id            Int      @id @default(autoincrement())
+  nombre        String   @db.NVarChar(150)
+  costo         Decimal  @db.Decimal(10, 2)
+  precioVenta   Decimal  @db.Decimal(10, 2)
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @updatedAt
+}
+
+model DispositivoAutorizado {
+  id           Int      @id @default(autoincrement())
+  nombre       String   @db.NVarChar(100)
+  tokenHash    String   @unique @db.NVarChar(255)
+  activo       Boolean  @default(true)
+  creadoEn     DateTime @default(now())
+  ultimoAcceso DateTime @default(now())
+}
+
+model CodigoOTP {
+  id                Int      @id @default(autoincrement())
+  codigo            String   @db.NVarChar(6)
+  nombreDispositivo String   @db.NVarChar(100)
+  usado             Boolean  @default(false)
+  expiraEn          DateTime
+  creadoEn          DateTime @default(now())
+}
