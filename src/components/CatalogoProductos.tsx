@@ -223,14 +223,14 @@ export default function CatalogoProductos({
   );
   const [imagenesSugeridas, setImagenesSugeridas] = useState<string[]>([]);
   const [buscandoImagen, setBuscandoImagen] = useState(false);
-  const [imagenElegidaManualmente, setImagenElegidaManualmente] =
-    useState(false);
+  const [eligioSinImagenManual, setEligioSinImagenManual] = useState(false);
+  const [bloquearAutoBusqueda, setBloquearAutoBusqueda] = useState(false);
   const [guardandoForm, setGuardandoForm] = useState(false);
   const [errorForm, setErrorForm] = useState<string | null>(null);
 
   const busquedaImgAbortRef = useRef<AbortController | null>(null);
   const ultimaConsultaImgRef = useRef<string>("");
-  const intentoAlternativoRef = useRef<number>(0);
+  const offsetBusquedaRef = useRef<number>(0);
 
   // Estado del modal de confirmación para Eliminar
   const [productoAEliminar, setProductoAEliminar] =
@@ -311,7 +311,8 @@ export default function CatalogoProductos({
 
   async function buscarImagenesProducto(
     consultaRaw: string,
-    forzarSeleccionNueva: boolean
+    offset = 0,
+    ignorarModoSinImagen = false
   ) {
     const consulta = consultaRaw.trim().replace(/\s+/g, " ");
     if (consulta.length < 2) return;
@@ -325,7 +326,9 @@ export default function CatalogoProductos({
 
     try {
       const res = await fetch(
-        `/api/productos/buscar-imagen?q=${encodeURIComponent(consulta)}`,
+        `/api/productos/buscar-imagen?q=${encodeURIComponent(
+          consulta
+        )}&offset=${offset}`,
         {
           signal: controller.signal,
           cache: "no-store",
@@ -343,15 +346,12 @@ export default function CatalogoProductos({
       const lista = Array.isArray(datos?.imagenes) ? datos.imagenes : [];
       setImagenesSugeridas(lista);
 
+      // Seleccionar automáticamente la primera imagen si el usuario no eligió "Sin imagen" manualmente
       if (lista.length > 0) {
-        setImagenSeleccionada((prev) => {
-          if (forzarSeleccionNueva && prev) {
-            const idxActual = lista.indexOf(prev);
-            return lista[(idxActual + 1) % lista.length] ?? lista[0];
-          }
-          return lista[0];
-        });
-      } else if (!forzarSeleccionNueva) {
+        if (ignorarModoSinImagen || !eligioSinImagenManual) {
+          setImagenSeleccionada(lista[0]);
+        }
+      } else if (ignorarModoSinImagen || !eligioSinImagenManual) {
         setImagenSeleccionada(null);
       }
     } catch {
@@ -363,9 +363,13 @@ export default function CatalogoProductos({
     }
   }
 
-  // Búsqueda automática con debounce (~700ms) al escribir el nombre si no hay imagen elegida manualmente
+  // Búsqueda automática con debounce (~700ms) al escribir el nombre
   useEffect(() => {
-    if (modalFormulario.tipo === "CERRADO" || imagenElegidaManualmente) {
+    if (
+      modalFormulario.tipo === "CERRADO" ||
+      bloquearAutoBusqueda ||
+      eligioSinImagenManual
+    ) {
       return;
     }
 
@@ -374,6 +378,7 @@ export default function CatalogoProductos({
       setImagenesSugeridas([]);
       setImagenSeleccionada(null);
       ultimaConsultaImgRef.current = "";
+      offsetBusquedaRef.current = 0;
       return;
     }
 
@@ -382,15 +387,25 @@ export default function CatalogoProductos({
     }
 
     const timer = window.setTimeout(() => {
-      void buscarImagenesProducto(limpio, false);
+      offsetBusquedaRef.current = 0;
+      void buscarImagenesProducto(limpio, 0, false);
     }, DEBOUNCE_BUSQUEDA_IMAGEN_MS);
 
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nombreForm, modalFormulario.tipo, imagenElegidaManualmente]);
+  }, [
+    nombreForm,
+    modalFormulario.tipo,
+    bloquearAutoBusqueda,
+    eligioSinImagenManual,
+  ]);
 
   function manejarBlurNombre() {
-    if (modalFormulario.tipo === "CERRADO" || imagenElegidaManualmente) {
+    if (
+      modalFormulario.tipo === "CERRADO" ||
+      bloquearAutoBusqueda ||
+      eligioSinImagenManual
+    ) {
       return;
     }
     const limpio = nombreForm.trim().replace(/\s+/g, " ");
@@ -399,35 +414,27 @@ export default function CatalogoProductos({
       limpio.toLowerCase() !== ultimaConsultaImgRef.current &&
       !buscandoImagen
     ) {
-      void buscarImagenesProducto(limpio, false);
+      offsetBusquedaRef.current = 0;
+      void buscarImagenesProducto(limpio, 0, false);
     }
   }
 
   function manejarBuscarOtraImagen() {
-    const base = nombreForm.trim().replace(/\s+/g, " ");
-    if (base.length < 2) return;
+    const limpio = nombreForm.trim().replace(/\s+/g, " ");
+    if (limpio.length < 2) return;
 
-    // Si ya hay varias sugerencias para el nombre actual, rotar primero o pedir variante
-    if (
-      imagenesSugeridas.length > 1 &&
-      base.toLowerCase() === ultimaConsultaImgRef.current
-    ) {
-      const idxActual = imagenSeleccionada
-        ? imagenesSugeridas.indexOf(imagenSeleccionada)
-        : -1;
-      if (idxActual >= 0 && idxActual < imagenesSugeridas.length - 1) {
-        setImagenSeleccionada(imagenesSugeridas[idxActual + 1]);
-        setImagenElegidaManualmente(true);
-        return;
-      }
-    }
+    // Si estaba en "Sin imagen" o cambió el texto respecto a la última búsqueda, empezar desde offset 0;
+    // si ya buscó este mismo texto, avanzar el offset para traer 4 fotos nuevas reales.
+    const mismoTexto = limpio.toLowerCase() === ultimaConsultaImgRef.current;
+    const siguienteOffset =
+      eligioSinImagenManual || !mismoTexto || imagenesSugeridas.length === 0
+        ? 0
+        : (offsetBusquedaRef.current + 4) % 16;
 
-    const sufijos = ["", " empaque", " botella bolsa"];
-    intentoAlternativoRef.current =
-      (intentoAlternativoRef.current + 1) % sufijos.length;
-    const consultaVariante = `${base}${sufijos[intentoAlternativoRef.current]}`;
-    setImagenElegidaManualmente(true);
-    void buscarImagenesProducto(consultaVariante, true);
+    offsetBusquedaRef.current = siguienteOffset;
+    setEligioSinImagenManual(false);
+    setBloquearAutoBusqueda(false);
+    void buscarImagenesProducto(limpio, siguienteOffset, true);
   }
 
   // Filtrado instantáneo insensible a mayúsculas y tildes/acentos
@@ -456,14 +463,15 @@ export default function CatalogoProductos({
   function abrirModalCrear() {
     busquedaImgAbortRef.current?.abort();
     ultimaConsultaImgRef.current = "";
-    intentoAlternativoRef.current = 0;
+    offsetBusquedaRef.current = 0;
     setNombreForm("");
     setCostoForm("");
     setPrecioVentaForm("");
     setImagenSeleccionada(null);
     setImagenesSugeridas([]);
     setBuscandoImagen(false);
-    setImagenElegidaManualmente(false);
+    setEligioSinImagenManual(false);
+    setBloquearAutoBusqueda(false);
     setErrorForm(null);
     setModalFormulario({ tipo: "CREAR" });
   }
@@ -473,14 +481,15 @@ export default function CatalogoProductos({
     ultimaConsultaImgRef.current = producto.imagenUrl
       ? producto.nombre.trim().toLowerCase()
       : "";
-    intentoAlternativoRef.current = 0;
+    offsetBusquedaRef.current = 0;
     setNombreForm(producto.nombre);
     setCostoForm(producto.costo.toFixed(2));
     setPrecioVentaForm(producto.precioVenta.toFixed(2));
     setImagenSeleccionada(producto.imagenUrl);
     setImagenesSugeridas(producto.imagenUrl ? [producto.imagenUrl] : []);
     setBuscandoImagen(false);
-    setImagenElegidaManualmente(Boolean(producto.imagenUrl));
+    setEligioSinImagenManual(false);
+    setBloquearAutoBusqueda(Boolean(producto.imagenUrl));
     setErrorForm(null);
     setModalFormulario({ tipo: "EDITAR", producto });
   }
@@ -992,7 +1001,16 @@ export default function CatalogoProductos({
                   id="campo-nombre-producto"
                   type="text"
                   value={nombreForm}
-                  onChange={(e) => setNombreForm(e.target.value)}
+                  onChange={(e) => {
+                    setNombreForm(e.target.value);
+                    if (
+                      modalFormulario.tipo === "EDITAR" &&
+                      e.target.value.trim().toLowerCase() !==
+                        modalFormulario.producto.nombre.trim().toLowerCase()
+                    ) {
+                      setBloquearAutoBusqueda(false);
+                    }
+                  }}
                   onBlur={manejarBlurNombre}
                   placeholder="Ej. Coca Cola 3L"
                   maxLength={150}
@@ -1020,13 +1038,21 @@ export default function CatalogoProductos({
                       )}
 
                       <div className="min-w-0 flex-1 space-y-1.5">
-                        <p className="text-xs font-bold text-slate-600">
-                          {buscandoImagen
-                            ? "Buscando foto del producto..."
-                            : imagenSeleccionada
-                            ? "Foto seleccionada (toca otra si prefieres):"
-                            : "Sin foto seleccionada"}
-                        </p>
+                        {buscandoImagen ? (
+                          <div className="flex items-center gap-2 text-xs font-extrabold text-primario">
+                            <span
+                              aria-hidden="true"
+                              className="inline-block h-3.5 w-3.5 rounded-full border-2 border-primario border-t-transparent animate-spin shrink-0"
+                            />
+                            <span>Buscando imagen...</span>
+                          </div>
+                        ) : (
+                          <p className="text-xs font-bold text-slate-600">
+                            {imagenSeleccionada
+                              ? "Foto seleccionada (toca otra si prefieres):"
+                              : "Sin foto seleccionada"}
+                          </p>
+                        )}
 
                         {/* Miniaturas sugeridas */}
                         {imagenesSugeridas.length > 0 && (
@@ -1038,7 +1064,8 @@ export default function CatalogoProductos({
                                 seleccionada={imagenSeleccionada === url}
                                 alElegir={() => {
                                   setImagenSeleccionada(url);
-                                  setImagenElegidaManualmente(true);
+                                  setEligioSinImagenManual(false);
+                                  setBloquearAutoBusqueda(true);
                                 }}
                               />
                             ))}
@@ -1064,11 +1091,11 @@ export default function CatalogoProductos({
                           busquedaImgAbortRef.current?.abort();
                           setBuscandoImagen(false);
                           setImagenSeleccionada(null);
-                          setImagenElegidaManualmente(true);
+                          setEligioSinImagenManual(true);
                         }}
                         disabled={guardandoForm}
                         className={`rounded-lg font-bold text-xs px-3 py-1.5 border transition ${
-                          imagenSeleccionada === null
+                          imagenSeleccionada === null && !buscandoImagen
                             ? "bg-slate-700 text-white border-slate-700"
                             : "bg-white hover:bg-slate-100 text-slate-600 border-slate-300"
                         }`}
