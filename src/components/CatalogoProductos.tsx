@@ -32,6 +32,7 @@ type ModoFormulario =
 
 const TIMEOUT_GUARDADO_MS = 15000;
 const DEBOUNCE_BUSQUEDA_IMAGEN_MS = 700;
+const BILLETES_RAPIDOS_LEMPIRAS = [20, 50, 100, 200, 500] as const;
 
 const formateadorLempiras = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
@@ -245,6 +246,80 @@ export default function CatalogoProductos({
   const menuLogoRef = useRef<HTMLDivElement>(null);
   const [menuOcultoAbierto, setMenuOcultoAbierto] = useState(false);
   const [modalUsuariosAbierto, setModalUsuariosAbierto] = useState(false);
+
+  // Calculadora / Punto de venta básico 100% en memoria del cliente
+  const [cantidadesSeleccionadas, setCantidadesSeleccionadas] = useState<
+    Record<number, number>
+  >({});
+  const [modalQuitarSeleccionAbierto, setModalQuitarSeleccionAbierto] =
+    useState(false);
+  const [modalCambioAbierto, setModalCambioAbierto] = useState(false);
+  const [pagoCliente, setPagoCliente] = useState("");
+
+  function incrementarCantidadProducto(productoId: number) {
+    setCantidadesSeleccionadas((prev) => ({
+      ...prev,
+      [productoId]: (prev[productoId] ?? 0) + 1,
+    }));
+  }
+
+  function decrementarCantidadProducto(productoId: number) {
+    setCantidadesSeleccionadas((prev) => {
+      const actual = prev[productoId] ?? 0;
+      if (actual <= 1) {
+        if (!(productoId in prev)) return prev;
+        const copia = { ...prev };
+        delete copia[productoId];
+        return copia;
+      }
+      return {
+        ...prev,
+        [productoId]: actual - 1,
+      };
+    });
+  }
+
+  function limpiarTodaLaSeleccion() {
+    setCantidadesSeleccionadas({});
+    setPagoCliente("");
+    setModalQuitarSeleccionAbierto(false);
+    setModalCambioAbierto(false);
+  }
+
+  const resumenCuenta = useMemo(() => {
+    const items: Array<{
+      producto: ProductoDTO;
+      cantidad: number;
+      subtotal: number;
+    }> = [];
+    let totalArticulos = 0;
+    let sumaCentavos = 0;
+
+    for (const prod of productos) {
+      const cantidad = cantidadesSeleccionadas[prod.id] ?? 0;
+      if (cantidad > 0) {
+        const subtotalCentavos = Math.round(prod.precioVenta * 100) * cantidad;
+        items.push({
+          producto: prod,
+          cantidad,
+          subtotal: subtotalCentavos / 100,
+        });
+        totalArticulos += cantidad;
+        sumaCentavos += subtotalCentavos;
+      }
+    }
+
+    return {
+      items,
+      totalArticulos,
+      totalCobrar: sumaCentavos / 100,
+    };
+  }, [productos, cantidadesSeleccionadas]);
+
+  const montoPagoNumero = useMemo(
+    () => parsearMontoInput(pagoCliente),
+    [pagoCliente]
+  );
 
   useEffect(() => {
     if (!menuOcultoAbierto) return;
@@ -665,6 +740,12 @@ export default function CatalogoProductos({
 
       const idEliminado = productoAEliminar.id;
       setProductos((prev) => prev.filter((p) => p.id !== idEliminado));
+      setCantidadesSeleccionadas((prev) => {
+        if (!(idEliminado in prev)) return prev;
+        const copia = { ...prev };
+        delete copia[idEliminado];
+        return copia;
+      });
       setProductoAEliminar(null);
       mostrarAvisoTemporal("Producto eliminado");
     } catch (err) {
@@ -795,8 +876,12 @@ export default function CatalogoProductos({
         </div>
       </div>
 
-      {/* Contenido principal */}
-      <main className="mx-auto w-full max-w-3xl flex-1 px-3 py-4 sm:px-4 sm:py-6 space-y-4">
+      {/* Contenido principal (con espacio inferior dinámico si la barra de cobro está activa) */}
+      <main
+        className={`mx-auto w-full max-w-3xl flex-1 px-3 pt-4 sm:px-4 sm:pt-6 space-y-4 ${
+          resumenCuenta.totalArticulos > 0 ? "pb-40 sm:pb-32" : "pb-6"
+        }`}
+      >
         {/* Aviso temporal de confirmación */}
         {avisoExito && (
           <div
@@ -867,91 +952,161 @@ export default function CatalogoProductos({
           </section>
         ) : (
           <div className="space-y-3">
-            {productosFiltrados.map((producto) => (
-              <article
-                key={producto.id}
-                className="rounded-2xl bg-tarjeta border border-slate-200 shadow-sm p-4 sm:p-5"
-              >
-                <div className="flex items-start justify-between gap-3 sm:gap-4">
-                  {/* Ícono cuadrado limpio a la izquierda + Nombre y costo */}
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <IconoProducto
-                      nombre={producto.nombre}
-                      imagenUrl={producto.imagenUrl}
-                      tamano="lista"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug break-words">
-                        {producto.nombre}
-                      </h2>
-                      <p className="mt-1 text-sm font-medium text-slate-500">
-                        Costo: {formatearLempiras(producto.costo)}
+            {productosFiltrados.map((producto) => {
+              const cantidadSeleccionada =
+                cantidadesSeleccionadas[producto.id] ?? 0;
+              const estaSeleccionado = cantidadSeleccionada > 0;
+
+              return (
+                <article
+                  key={producto.id}
+                  className={`rounded-2xl bg-tarjeta p-4 sm:p-5 transition ${
+                    estaSeleccionado
+                      ? "border-2 border-[#084C83] ring-2 ring-[#084C83]/30 shadow-md"
+                      : "border border-slate-200 shadow-sm"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3 sm:gap-4">
+                    {/* Ícono cuadrado limpio a la izquierda + Nombre y costo */}
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <IconoProducto
+                        nombre={producto.nombre}
+                        imagenUrl={producto.imagenUrl}
+                        tamano="lista"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug break-words">
+                          {producto.nombre}
+                        </h2>
+                        <p className="mt-1 text-sm font-medium text-slate-500">
+                          Costo: {formatearLempiras(producto.costo)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Precio de Venta: elemento MÁS grande y destacado */}
+                    <div className="shrink-0 text-right">
+                      <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Precio
+                      </span>
+                      <p className="text-3xl sm:text-4xl font-black text-primario tracking-tight leading-none mt-0.5">
+                        {formatearLempiras(producto.precioVenta)}
                       </p>
+                      {cantidadSeleccionada > 1 && (
+                        <p className="mt-1 text-xs font-extrabold text-primario">
+                          {cantidadSeleccionada} &times; ={" "}
+                          {formatearLempiras(
+                            (Math.round(producto.precioVenta * 100) *
+                              cantidadSeleccionada) /
+                              100
+                          )}
+                        </p>
+                      )}
                     </div>
                   </div>
 
-                  {/* Precio de Venta: elemento MÁS grande y destacado */}
-                  <div className="shrink-0 text-right">
-                    <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Precio
-                    </span>
-                    <p className="text-3xl sm:text-4xl font-black text-primario tracking-tight leading-none mt-0.5">
-                      {formatearLempiras(producto.precioVenta)}
-                    </p>
+                  {/* Fila inferior: Contador [ - ] 0 [ + ] a la izquierda y Editar / Eliminar a la derecha */}
+                  <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+                    {/* Contador táctil de cantidad */}
+                    <div
+                      className={`inline-flex items-center rounded-xl p-1 gap-1 transition ${
+                        estaSeleccionado
+                          ? "bg-[#084C83] text-white shadow-sm"
+                          : "bg-slate-100 border border-slate-200 text-slate-600"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => decrementarCantidadProducto(producto.id)}
+                        disabled={!estaSeleccionado}
+                        aria-label={`Restar uno de ${producto.nombre}`}
+                        className={`h-9 w-9 rounded-lg font-black text-xl leading-none flex items-center justify-center select-none transition ${
+                          estaSeleccionado
+                            ? "bg-white/20 hover:bg-white/30 active:scale-95 text-white"
+                            : "text-slate-400 cursor-not-allowed"
+                        }`}
+                      >
+                        &minus;
+                      </button>
+
+                      <span
+                        aria-live="polite"
+                        className={`min-w-[32px] px-1 text-center font-black select-none ${
+                          estaSeleccionado
+                            ? "text-lg text-white"
+                            : "text-base text-slate-500"
+                        }`}
+                      >
+                        {cantidadSeleccionada}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => incrementarCantidadProducto(producto.id)}
+                        aria-label={`Sumar uno de ${producto.nombre}`}
+                        className={`h-9 w-9 rounded-lg font-black text-xl leading-none flex items-center justify-center select-none transition active:scale-95 ${
+                          estaSeleccionado
+                            ? "bg-white/20 hover:bg-white/30 text-white"
+                            : "bg-white hover:bg-slate-50 border border-slate-200 text-[#084C83] shadow-sm"
+                        }`}
+                      >
+                        +
+                      </button>
+                    </div>
+
+                    {/* Botones claros con ícono + texto */}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => abrirModalEditar(producto)}
+                        className="min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-primario font-bold text-sm sm:text-base px-3.5 sm:px-4 py-2 inline-flex items-center gap-1.5 transition"
+                      >
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={2.2}
+                          className="h-4 w-4 shrink-0"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M16.862 3.487a2.1 2.1 0 1 1 2.97 2.97L8.25 18.04 4 19l.96-4.25L16.862 3.487Z"
+                          />
+                        </svg>
+                        <span>Editar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setErrorEliminar(null);
+                          setProductoAEliminar(producto);
+                        }}
+                        className="min-h-[44px] rounded-xl bg-red-50 hover:bg-red-100 active:scale-[0.98] text-peligro border border-peligro/25 font-bold text-sm sm:text-base px-3.5 sm:px-4 py-2 inline-flex items-center gap-1.5 transition"
+                      >
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={2.2}
+                          className="h-4 w-4 shrink-0"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M19 7l-.867 12.142A2 2 0 0 1 16.138 21H7.862a2 2 0 0 1-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3M4 7h16"
+                          />
+                        </svg>
+                        <span>Eliminar</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
-
-                {/* Botones claros con ícono + texto */}
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => abrirModalEditar(producto)}
-                    className="min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-primario font-bold text-base px-4 py-2 inline-flex items-center gap-2 transition"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={2.2}
-                      className="h-4 w-4 shrink-0"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M16.862 3.487a2.1 2.1 0 1 1 2.97 2.97L8.25 18.04 4 19l.96-4.25L16.862 3.487Z"
-                      />
-                    </svg>
-                    <span>Editar</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErrorEliminar(null);
-                      setProductoAEliminar(producto);
-                    }}
-                    className="min-h-[44px] rounded-xl bg-red-50 hover:bg-red-100 active:scale-[0.98] text-peligro border border-peligro/25 font-bold text-base px-4 py-2 inline-flex items-center gap-2 transition"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={2.2}
-                      className="h-4 w-4 shrink-0"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M19 7l-.867 12.142A2 2 0 0 1 16.138 21H7.862a2 2 0 0 1-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3M4 7h16"
-                      />
-                    </svg>
-                    <span>Eliminar</span>
-                  </button>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </main>
@@ -1254,6 +1409,287 @@ export default function CatalogoProductos({
                   className="w-full min-h-[52px] rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-base px-5 py-3 transition"
                 >
                   Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Barra inferior flotante de "Total a cobrar" */}
+      {resumenCuenta.totalArticulos > 0 && (
+        <div
+          role="region"
+          aria-label="Total a cobrar"
+          className="fixed inset-x-0 bottom-0 z-40 bg-[#084C83] border-t-4 border-[#F5A623] shadow-[0_-8px_24px_rgba(8,76,131,0.28)]"
+        >
+          <div className="mx-auto max-w-3xl px-3.5 py-3 sm:px-4 sm:py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="flex items-baseline justify-between sm:block">
+              <p className="text-xs sm:text-sm font-bold text-slate-200">
+                Total a cobrar &bull;{" "}
+                <span className="text-[#F5A623]">
+                  {resumenCuenta.totalArticulos === 1
+                    ? "1 artículo"
+                    : `${resumenCuenta.totalArticulos} artículos`}
+                </span>
+              </p>
+              <p className="text-2xl sm:text-3xl font-black text-white tracking-tight leading-tight">
+                {formatearLempiras(resumenCuenta.totalCobrar)}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModalQuitarSeleccionAbierto(true)}
+                className="min-h-[46px] rounded-xl bg-red-50 hover:bg-red-100 active:scale-[0.98] text-[#BA2D33] border border-[#BA2D33]/30 font-extrabold text-sm sm:text-base px-3.5 py-2.5 transition"
+              >
+                Quitar selección
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setModalCambioAbierto(true)}
+                className="flex-1 sm:flex-initial min-h-[46px] rounded-xl bg-[#F5A623] hover:brightness-95 active:scale-[0.98] text-slate-950 font-extrabold text-base sm:text-lg px-5 py-2.5 shadow-md transition"
+              >
+                Calcular cambio
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de confirmación: "¿Quitar selección?" */}
+      {modalQuitarSeleccionAbierto && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-modal-quitar-seleccion"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-tarjeta shadow-2xl border border-slate-200 overflow-hidden">
+            <header className="bg-[#BA2D33] px-6 py-5">
+              <h2
+                id="titulo-modal-quitar-seleccion"
+                className="text-2xl font-extrabold text-white"
+              >
+                ¿Quitar selección?
+              </h2>
+            </header>
+
+            <div className="p-6 space-y-5">
+              <p className="text-lg text-slate-800 leading-relaxed">
+                ¿Estás seguro de cancelar esta selección y poner todos los
+                productos en 0?
+              </p>
+
+              <div className="flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={limpiarTodaLaSeleccion}
+                  className="w-full min-h-[56px] rounded-2xl bg-[#BA2D33] hover:opacity-95 active:scale-[0.99] text-white font-extrabold text-lg px-5 py-3.5 shadow-md transition"
+                >
+                  Sí, quitar todo
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setModalQuitarSeleccionAbierto(false)}
+                  className="w-full min-h-[52px] rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-base px-5 py-3 transition"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal "Calcular cambio" */}
+      {modalCambioAbierto && resumenCuenta.totalArticulos > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-modal-calcular-cambio"
+          className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/65 p-3 sm:p-4 overflow-y-auto"
+        >
+          <div className="my-3 w-full max-w-md rounded-3xl bg-tarjeta shadow-2xl border border-slate-200 overflow-hidden">
+            <header className="bg-[#084C83] px-6 py-5 border-b-4 border-[#F5A623] flex items-center justify-between gap-3">
+              <div>
+                <h2
+                  id="titulo-modal-calcular-cambio"
+                  className="text-2xl font-extrabold text-white"
+                >
+                  Calcular cambio
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-200">
+                  {resumenCuenta.totalArticulos === 1
+                    ? "1 artículo seleccionado"
+                    : `${resumenCuenta.totalArticulos} artículos seleccionados`}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setModalCambioAbierto(false)}
+                aria-label="Cerrar calculadora de cambio"
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-white/15 hover:bg-white/25 text-white font-black text-lg flex items-center justify-center transition"
+              >
+                X
+              </button>
+            </header>
+
+            <div className="p-5 sm:p-6 space-y-5">
+              {/* 1. Mini-resumen de la cuenta */}
+              <div className="space-y-1.5">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  Resumen de la cuenta
+                </p>
+                <ul className="max-h-40 overflow-y-auto rounded-2xl bg-fondo border border-slate-200 divide-y divide-slate-200/80 px-3.5 py-1">
+                  {resumenCuenta.items.map(({ producto, cantidad, subtotal }) => (
+                    <li
+                      key={producto.id}
+                      className="py-2 flex items-baseline justify-between gap-3 text-sm sm:text-base"
+                    >
+                      <span className="font-bold text-slate-800 break-words min-w-0">
+                        <strong className="text-[#084C83] font-black">
+                          {cantidad} &times;
+                        </strong>{" "}
+                        {producto.nombre}
+                      </span>
+                      <span className="shrink-0 font-extrabold text-slate-900">
+                        = {formatearLempiras(subtotal)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* 2. Total a cobrar en grande */}
+              <div className="rounded-2xl bg-slate-50 border-2 border-[#084C83]/20 px-4 py-3.5 flex items-center justify-between gap-3">
+                <span className="text-base font-extrabold text-slate-700">
+                  Total a cobrar:
+                </span>
+                <span className="text-3xl sm:text-4xl font-black text-[#084C83] tracking-tight">
+                  {formatearLempiras(resumenCuenta.totalCobrar)}
+                </span>
+              </div>
+
+              {/* 3. ¿Con cuánto paga el cliente? */}
+              <div className="space-y-2.5">
+                <label
+                  htmlFor="campo-pago-cliente"
+                  className="block text-base font-extrabold text-slate-800"
+                >
+                  ¿Con cuánto paga el cliente?
+                </label>
+
+                {/* Botones rápidos de billetes en Lempiras */}
+                <div className="grid grid-cols-5 gap-1.5">
+                  {BILLETES_RAPIDOS_LEMPIRAS.map((billete) => {
+                    const activo = montoPagoNumero === billete;
+                    return (
+                      <button
+                        key={billete}
+                        type="button"
+                        onClick={() => setPagoCliente(String(billete))}
+                        className={`min-h-[44px] rounded-xl font-extrabold text-sm transition active:scale-95 ${
+                          activo
+                            ? "bg-[#084C83] text-white border-2 border-[#F5A623] shadow-sm"
+                            : "bg-slate-100 hover:bg-slate-200 text-[#084C83] border border-slate-300"
+                        }`}
+                      >
+                        L {billete}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Campo numérico grande para otra cantidad exacta */}
+                <div className="relative flex items-center">
+                  <span className="pointer-events-none absolute left-4 text-xl font-black text-[#084C83]">
+                    L
+                  </span>
+                  <input
+                    id="campo-pago-cliente"
+                    type="text"
+                    inputMode="decimal"
+                    value={pagoCliente}
+                    onChange={(e) =>
+                      setPagoCliente(limpiarEntradaDecimal(e.target.value))
+                    }
+                    placeholder="Otra cantidad (ej. 150)"
+                    autoComplete="off"
+                    className="w-full min-h-[56px] rounded-2xl border-2 border-slate-300 focus:border-[#084C83] focus:outline-none focus:ring-4 focus:ring-[#084C83]/15 pl-10 pr-12 py-3 text-2xl font-black text-[#084C83] placeholder:text-slate-400 placeholder:text-base placeholder:font-normal"
+                  />
+                  {pagoCliente.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPagoCliente("")}
+                      aria-label="Limpiar monto pagado"
+                      className="absolute right-2 min-h-[40px] min-w-[40px] rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-base flex items-center justify-center transition"
+                    >
+                      X
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 4. Resultado inmediato */}
+              {montoPagoNumero !== null && montoPagoNumero > 0 && (
+                <>
+                  {montoPagoNumero >= resumenCuenta.totalCobrar ? (
+                    <div
+                      role="status"
+                      className="rounded-2xl bg-emerald-50 border-2 border-emerald-500 p-4 text-center space-y-0.5"
+                    >
+                      <p className="text-sm font-extrabold uppercase tracking-wide text-emerald-800">
+                        Cambio a entregar:
+                      </p>
+                      <p className="text-3xl sm:text-4xl font-black text-emerald-700 tracking-tight">
+                        {formatearLempiras(
+                          Math.round(
+                            (montoPagoNumero - resumenCuenta.totalCobrar) * 100
+                          ) / 100
+                        )}
+                      </p>
+                    </div>
+                  ) : (
+                    <div
+                      role="status"
+                      className="rounded-2xl bg-amber-50 border-2 border-[#BA2D33] p-4 text-center space-y-0.5"
+                    >
+                      <p className="text-sm font-extrabold uppercase tracking-wide text-[#BA2D33]">
+                        Faltan:
+                      </p>
+                      <p className="text-2xl sm:text-3xl font-black text-[#BA2D33] tracking-tight">
+                        {formatearLempiras(
+                          Math.round(
+                            (resumenCuenta.totalCobrar - montoPagoNumero) * 100
+                          ) / 100
+                        )}
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* 5. Botones al pie */}
+              <div className="pt-1 flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={limpiarTodaLaSeleccion}
+                  className="w-full min-h-[56px] rounded-2xl bg-[#084C83] hover:opacity-95 active:scale-[0.99] text-white font-extrabold text-lg px-5 py-3.5 shadow-md border-b-4 border-[#F5A623] transition"
+                >
+                  Listo (nueva cuenta)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setModalCambioAbierto(false)}
+                  className="w-full min-h-[50px] rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-base px-5 py-3 transition"
+                >
+                  Seguir sumando
                 </button>
               </div>
             </div>
