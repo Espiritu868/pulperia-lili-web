@@ -52,10 +52,15 @@ function normalizarParaBusqueda(texto: string): string {
     .trim();
 }
 
-function ordenarAlfabeticamente(lista: ProductoDTO[]): ProductoDTO[] {
-  return [...lista].sort((a, b) =>
-    a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" })
-  );
+function ordenarMasRecientesPrimero(lista: ProductoDTO[]): ProductoDTO[] {
+  return [...lista].sort((a, b) => {
+    const diffFecha =
+      new Date(b.creadoEn).getTime() - new Date(a.creadoEn).getTime();
+    if (diffFecha !== 0) {
+      return diffFecha;
+    }
+    return b.id - a.id;
+  });
 }
 
 function limpiarEntradaDecimal(valor: string): string {
@@ -215,7 +220,7 @@ export default function CatalogoProductos({
   }, [nombreDispositivo]);
 
   const [productos, setProductos] = useState<ProductoDTO[]>(() =>
-    ordenarAlfabeticamente(productosIniciales)
+    ordenarMasRecientesPrimero(productosIniciales)
   );
   const [busqueda, setBusqueda] = useState("");
   const [errorCarga, setErrorCarga] = useState(errorInicial);
@@ -599,7 +604,7 @@ export default function CatalogoProductos({
         productos?: ProductoDTO[];
       }>(res);
       if (res.ok && datos?.ok && datos.productos) {
-        setProductos(ordenarAlfabeticamente(datos.productos));
+        setProductos(ordenarMasRecientesPrimero(datos.productos));
         setErrorCarga(false);
       }
     } catch {
@@ -690,8 +695,8 @@ export default function CatalogoProductos({
           ? prev.map((p) =>
               p.id === productoGuardado.id ? productoGuardado : p
             )
-          : [...prev, productoGuardado];
-        return ordenarAlfabeticamente(nuevaLista);
+          : [productoGuardado, ...prev];
+        return ordenarMasRecientesPrimero(nuevaLista);
       });
 
       setModalFormulario({ tipo: "CERRADO" });

@@ -16,7 +16,7 @@ export async function GET() {
 
   try {
     const registros = await prisma.producto.findMany({
-      orderBy: { nombre: "asc" },
+      orderBy: [{ creadoEn: "desc" }, { id: "desc" }],
     });
 
     const productos = registros.map(serializarProducto);
