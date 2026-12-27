@@ -1,8 +1,16 @@
 "use client";
 
-import { useState, useMemo, useRef, FormEvent } from "react";
+import { useState, useMemo, useRef, useEffect, FormEvent, ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import ModalGestionUsuarios from "@/components/ModalGestionUsuarios";
 import type { ProductoDTO } from "@/lib/productos";
+
+interface OpcionMenuOculto {
+  id: string;
+  etiqueta: string;
+  icono: ReactNode;
+  alSeleccionar: () => void;
+}
 
 interface CatalogoProductosProps {
   productosIniciales: ProductoDTO[];
@@ -88,6 +96,67 @@ export default function CatalogoProductos({
 
   // Aviso breve de confirmación de acciones
   const [avisoExito, setAvisoExito] = useState<string | null>(null);
+
+  // Menú oculto extensible en el ícono "PL"
+  const menuLogoRef = useRef<HTMLDivElement>(null);
+  const [menuOcultoAbierto, setMenuOcultoAbierto] = useState(false);
+  const [modalUsuariosAbierto, setModalUsuariosAbierto] = useState(false);
+
+  useEffect(() => {
+    if (!menuOcultoAbierto) return;
+
+    function manejarClickFuera(evento: MouseEvent | TouchEvent) {
+      if (
+        menuLogoRef.current &&
+        !menuLogoRef.current.contains(evento.target as Node)
+      ) {
+        setMenuOcultoAbierto(false);
+      }
+    }
+
+    function manejarEscape(evento: KeyboardEvent) {
+      if (evento.key === "Escape") {
+        setMenuOcultoAbierto(false);
+      }
+    }
+
+    document.addEventListener("mousedown", manejarClickFuera);
+    document.addEventListener("touchstart", manejarClickFuera);
+    document.addEventListener("keydown", manejarEscape);
+
+    return () => {
+      document.removeEventListener("mousedown", manejarClickFuera);
+      document.removeEventListener("touchstart", manejarClickFuera);
+      document.removeEventListener("keydown", manejarEscape);
+    };
+  }, [menuOcultoAbierto]);
+
+  const opcionesMenuOculto: OpcionMenuOculto[] = [
+    {
+      id: "gestion-usuarios",
+      etiqueta: "Gestión de usuarios",
+      icono: (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.1}
+          className="h-4 w-4 shrink-0 text-primario"
+        >
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m13-10a4 4 0 1 0 0-8m-6 4a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm13 14v-2a4 4 0 0 0-3-3.87"
+          />
+        </svg>
+      ),
+      alSeleccionar: () => {
+        setMenuOcultoAbierto(false);
+        setModalUsuariosAbierto(true);
+      },
+    },
+  ];
 
   function mostrarAvisoTemporal(texto: string) {
     setAvisoExito(texto);
@@ -301,10 +370,39 @@ export default function CatalogoProductos({
         <header className="bg-primario border-b-4 border-acento">
           <div className="mx-auto max-w-3xl px-4 py-3.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 border-2 border-acento">
-                <span className="text-lg font-extrabold tracking-wide text-white">
-                  P<span className="text-acento">L</span>
-                </span>
+              <div ref={menuLogoRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setMenuOcultoAbierto((prev) => !prev)}
+                  aria-expanded={menuOcultoAbierto}
+                  aria-haspopup="menu"
+                  aria-label="Pulpería Lili"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 border-2 border-acento cursor-default select-none focus:outline-none"
+                >
+                  <span className="text-lg font-extrabold tracking-wide text-white">
+                    P<span className="text-acento">L</span>
+                  </span>
+                </button>
+
+                {menuOcultoAbierto && (
+                  <div
+                    role="menu"
+                    className="absolute left-0 top-full mt-2 w-56 rounded-2xl bg-tarjeta shadow-xl border border-slate-200 py-1.5 z-50 overflow-hidden"
+                  >
+                    {opcionesMenuOculto.map((opcion) => (
+                      <button
+                        key={opcion.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={opcion.alSeleccionar}
+                        className="w-full px-4 py-3 text-left text-sm font-bold text-slate-800 hover:bg-slate-100 active:bg-slate-200 flex items-center gap-2.5 transition"
+                      >
+                        {opcion.icono}
+                        <span>{opcion.etiqueta}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="min-w-0">
                 <h1 className="text-xl sm:text-2xl font-extrabold text-white leading-tight truncate">
@@ -731,6 +829,12 @@ export default function CatalogoProductos({
           </div>
         </div>
       )}
+
+      {/* Modal de Gestión de Usuarios / Dispositivos */}
+      <ModalGestionUsuarios
+        abierto={modalUsuariosAbierto}
+        alCerrar={() => setModalUsuariosAbierto(false)}
+      />
     </div>
   );
 }

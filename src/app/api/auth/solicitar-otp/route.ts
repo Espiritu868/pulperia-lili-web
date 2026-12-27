@@ -34,7 +34,11 @@ export async function POST(request: Request) {
 
   const nombreDispositivo = rawNombre.trim().replace(/\s+/g, " ");
 
-  if (nombreDispositivo.length < 3 || nombreDispositivo.length > 100) {
+  if (
+    nombreDispositivo.length < 3 ||
+    nombreDispositivo.length > 100 ||
+    /^GESTION:/i.test(nombreDispositivo)
+  ) {
     return NextResponse.json(
       {
         ok: false,

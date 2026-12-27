@@ -47,7 +47,11 @@ export async function POST(request: Request) {
     );
   }
 
-  if (nombreDispositivo.length < 3 || nombreDispositivo.length > 100) {
+  if (
+    nombreDispositivo.length < 3 ||
+    nombreDispositivo.length > 100 ||
+    /^GESTION:/i.test(nombreDispositivo)
+  ) {
     return NextResponse.json(
       {
         ok: false,
