@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { requerirDispositivoAutorizado } from "@/lib/device-auth";
 import {
@@ -16,6 +17,13 @@ function parsearIdProducto(rawId: string): number | null {
     return null;
   }
   return id;
+}
+
+function esErrorNoEncontrado(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2025"
+  );
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
@@ -52,18 +60,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   try {
-    const existente = await prisma.producto.findUnique({
-      where: { id },
-      select: { id: true },
-    });
-
-    if (!existente) {
-      return NextResponse.json(
-        { ok: false, mensaje: "El producto que intentas editar no existe." },
-        { status: 404 }
-      );
-    }
-
+    // Una sola consulta directa a SQL Server para minimizar latencia de red
     const actualizado = await prisma.producto.update({
       where: { id },
       data: validacion.datos,
@@ -73,7 +70,14 @@ export async function PATCH(request: Request, context: RouteContext) {
       { ok: true, producto: serializarProducto(actualizado) },
       { status: 200 }
     );
-  } catch {
+  } catch (error) {
+    if (esErrorNoEncontrado(error)) {
+      return NextResponse.json(
+        { ok: false, mensaje: "El producto que intentas editar no existe." },
+        { status: 404 }
+      );
+    }
+
     return NextResponse.json(
       {
         ok: false,
@@ -100,24 +104,19 @@ export async function DELETE(_request: Request, context: RouteContext) {
   }
 
   try {
-    const existente = await prisma.producto.findUnique({
+    await prisma.producto.delete({
       where: { id },
-      select: { id: true },
     });
 
-    if (!existente) {
+    return NextResponse.json({ ok: true }, { status: 200 });
+  } catch (error) {
+    if (esErrorNoEncontrado(error)) {
       return NextResponse.json(
         { ok: false, mensaje: "El producto ya fue eliminado o no existe." },
         { status: 404 }
       );
     }
 
-    await prisma.producto.delete({
-      where: { id },
-    });
-
-    return NextResponse.json({ ok: true }, { status: 200 });
-  } catch {
     return NextResponse.json(
       {
         ok: false,

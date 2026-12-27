@@ -12,6 +12,7 @@ model Producto {
   nombre        String   @db.NVarChar(150)
   costo         Decimal  @db.Decimal(10, 2)
   precioVenta   Decimal  @db.Decimal(10, 2)
+  imagenUrl     String?  @db.NVarChar(500)
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 }

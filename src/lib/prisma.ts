@@ -10,8 +10,7 @@ export const prisma =
     log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+// Mantener una única instancia por proceso/aislamiento (incluyendo contenedores tibios en Vercel)
+globalForPrisma.prisma = prisma;
 
 export default prisma;

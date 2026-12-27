@@ -1,9 +1,22 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import { useState, useMemo, useRef, useEffect, FormEvent, ReactNode } from "react";
+import {
+  useState,
+  useMemo,
+  useRef,
+  useEffect,
+  FormEvent,
+  ReactNode,
+} from "react";
 import { useRouter } from "next/navigation";
 import ModalGestionUsuarios from "@/components/ModalGestionUsuarios";
 import type { ProductoDTO } from "@/lib/productos";
+
+interface CatalogoProductosProps {
+  productosIniciales: ProductoDTO[];
+  errorInicial?: boolean;
+}
 
 interface OpcionMenuOculto {
   id: string;
@@ -12,15 +25,13 @@ interface OpcionMenuOculto {
   alSeleccionar: () => void;
 }
 
-interface CatalogoProductosProps {
-  productosIniciales: ProductoDTO[];
-  errorInicial?: boolean;
-}
-
 type ModoFormulario =
   | { tipo: "CERRADO" }
   | { tipo: "CREAR" }
   | { tipo: "EDITAR"; producto: ProductoDTO };
+
+const TIMEOUT_GUARDADO_MS = 15000;
+const DEBOUNCE_BUSQUEDA_IMAGEN_MS = 700;
 
 const formateadorLempiras = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
@@ -46,7 +57,6 @@ function ordenarAlfabeticamente(lista: ProductoDTO[]): ProductoDTO[] {
 }
 
 function limpiarEntradaDecimal(valor: string): string {
-  // Permitir dígitos y un único separador decimal (convirtiendo coma en punto)
   const conPunto = valor.replace(/,/g, ".").replace(/[^0-9.]/g, "");
   const partes = conPunto.split(".");
   if (partes.length <= 1) {
@@ -62,6 +72,129 @@ function parsearMontoInput(texto: string): number | null {
   }
   const numero = Number(limpio);
   return Number.isFinite(numero) ? numero : null;
+}
+
+async function leerJsonSeguro<T>(res: Response): Promise<T | null> {
+  try {
+    const texto = await res.text();
+    if (!texto) return null;
+    return JSON.parse(texto) as T;
+  } catch {
+    return null;
+  }
+}
+
+function esErrorTimeout(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "name" in err &&
+    (err as { name?: string }).name === "AbortError"
+  );
+}
+
+/**
+ * Ícono cuadrado limpio del producto con respaldo visual en #084C83 si no tiene foto o falla la carga.
+ */
+function IconoProducto({
+  nombre,
+  imagenUrl,
+  tamano = "lista",
+}: {
+  nombre: string;
+  imagenUrl: string | null;
+  tamano?: "lista" | "modal";
+}) {
+  const [falloCarga, setFalloCarga] = useState(false);
+
+  useEffect(() => {
+    setFalloCarga(false);
+  }, [imagenUrl]);
+
+  const clasesTamano =
+    tamano === "modal"
+      ? "h-14 w-14 rounded-xl"
+      : "h-12 w-12 sm:h-14 sm:w-14 rounded-xl";
+
+  if (!imagenUrl || falloCarga) {
+    return (
+      <div
+        aria-hidden="true"
+        className={`${clasesTamano} shrink-0 border border-slate-200 bg-slate-50 flex items-center justify-center text-primario/75`}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.9}
+          className="h-6 w-6"
+        >
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M20 7.5 12 3 4 7.5m16 0v9L12 21m8-13.5L12 12m0 9-8-4.5v-9M12 21v-9M4 7.5 12 12m4-6.75-8 4.5"
+          />
+        </svg>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`${clasesTamano} shrink-0 border border-slate-200 bg-white p-1 flex items-center justify-center overflow-hidden`}
+    >
+      <img
+        src={imagenUrl}
+        alt={nombre}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setFalloCarga(true)}
+        className="h-full w-full object-contain"
+      />
+    </div>
+  );
+}
+
+/**
+ * Miniatura sugerida dentro del selector del modal (se oculta sola si la URL externa falla).
+ */
+function MiniaturaSugerida({
+  url,
+  seleccionada,
+  alElegir,
+}: {
+  url: string;
+  seleccionada: boolean;
+  alElegir: () => void;
+}) {
+  const [ocultaPorError, setOcultaPorError] = useState(false);
+
+  if (ocultaPorError) {
+    return null;
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={alElegir}
+      aria-label="Elegir esta imagen"
+      className={`h-11 w-11 shrink-0 rounded-lg bg-white p-1 flex items-center justify-center overflow-hidden transition ${
+        seleccionada
+          ? "border-2 border-primario ring-2 ring-acento shadow-sm"
+          : "border border-slate-300 hover:border-primario/60 opacity-85 hover:opacity-100"
+      }`}
+    >
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setOcultaPorError(true)}
+        className="h-full w-full object-contain"
+      />
+    </button>
+  );
 }
 
 export default function CatalogoProductos({
@@ -85,8 +218,19 @@ export default function CatalogoProductos({
   const [nombreForm, setNombreForm] = useState("");
   const [costoForm, setCostoForm] = useState("");
   const [precioVentaForm, setPrecioVentaForm] = useState("");
+  const [imagenSeleccionada, setImagenSeleccionada] = useState<string | null>(
+    null
+  );
+  const [imagenesSugeridas, setImagenesSugeridas] = useState<string[]>([]);
+  const [buscandoImagen, setBuscandoImagen] = useState(false);
+  const [imagenElegidaManualmente, setImagenElegidaManualmente] =
+    useState(false);
   const [guardandoForm, setGuardandoForm] = useState(false);
   const [errorForm, setErrorForm] = useState<string | null>(null);
+
+  const busquedaImgAbortRef = useRef<AbortController | null>(null);
+  const ultimaConsultaImgRef = useRef<string>("");
+  const intentoAlternativoRef = useRef<number>(0);
 
   // Estado del modal de confirmación para Eliminar
   const [productoAEliminar, setProductoAEliminar] =
@@ -165,6 +309,127 @@ export default function CatalogoProductos({
     }, 3000);
   }
 
+  async function buscarImagenesProducto(
+    consultaRaw: string,
+    forzarSeleccionNueva: boolean
+  ) {
+    const consulta = consultaRaw.trim().replace(/\s+/g, " ");
+    if (consulta.length < 2) return;
+
+    busquedaImgAbortRef.current?.abort();
+    const controller = new AbortController();
+    busquedaImgAbortRef.current = controller;
+
+    ultimaConsultaImgRef.current = consulta.toLowerCase();
+    setBuscandoImagen(true);
+
+    try {
+      const res = await fetch(
+        `/api/productos/buscar-imagen?q=${encodeURIComponent(consulta)}`,
+        {
+          signal: controller.signal,
+          cache: "no-store",
+        }
+      );
+
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
+
+      const datos = await leerJsonSeguro<{ imagenes?: string[] }>(res);
+      if (controller.signal.aborted) return;
+
+      const lista = Array.isArray(datos?.imagenes) ? datos.imagenes : [];
+      setImagenesSugeridas(lista);
+
+      if (lista.length > 0) {
+        setImagenSeleccionada((prev) => {
+          if (forzarSeleccionNueva && prev) {
+            const idxActual = lista.indexOf(prev);
+            return lista[(idxActual + 1) % lista.length] ?? lista[0];
+          }
+          return lista[0];
+        });
+      } else if (!forzarSeleccionNueva) {
+        setImagenSeleccionada(null);
+      }
+    } catch {
+      // Silencioso: nunca interrumpir ni bloquear la experiencia de guardado
+    } finally {
+      if (busquedaImgAbortRef.current === controller) {
+        setBuscandoImagen(false);
+      }
+    }
+  }
+
+  // Búsqueda automática con debounce (~700ms) al escribir el nombre si no hay imagen elegida manualmente
+  useEffect(() => {
+    if (modalFormulario.tipo === "CERRADO" || imagenElegidaManualmente) {
+      return;
+    }
+
+    const limpio = nombreForm.trim().replace(/\s+/g, " ");
+    if (limpio.length < 2) {
+      setImagenesSugeridas([]);
+      setImagenSeleccionada(null);
+      ultimaConsultaImgRef.current = "";
+      return;
+    }
+
+    if (limpio.toLowerCase() === ultimaConsultaImgRef.current) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void buscarImagenesProducto(limpio, false);
+    }, DEBOUNCE_BUSQUEDA_IMAGEN_MS);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nombreForm, modalFormulario.tipo, imagenElegidaManualmente]);
+
+  function manejarBlurNombre() {
+    if (modalFormulario.tipo === "CERRADO" || imagenElegidaManualmente) {
+      return;
+    }
+    const limpio = nombreForm.trim().replace(/\s+/g, " ");
+    if (
+      limpio.length >= 2 &&
+      limpio.toLowerCase() !== ultimaConsultaImgRef.current &&
+      !buscandoImagen
+    ) {
+      void buscarImagenesProducto(limpio, false);
+    }
+  }
+
+  function manejarBuscarOtraImagen() {
+    const base = nombreForm.trim().replace(/\s+/g, " ");
+    if (base.length < 2) return;
+
+    // Si ya hay varias sugerencias para el nombre actual, rotar primero o pedir variante
+    if (
+      imagenesSugeridas.length > 1 &&
+      base.toLowerCase() === ultimaConsultaImgRef.current
+    ) {
+      const idxActual = imagenSeleccionada
+        ? imagenesSugeridas.indexOf(imagenSeleccionada)
+        : -1;
+      if (idxActual >= 0 && idxActual < imagenesSugeridas.length - 1) {
+        setImagenSeleccionada(imagenesSugeridas[idxActual + 1]);
+        setImagenElegidaManualmente(true);
+        return;
+      }
+    }
+
+    const sufijos = ["", " empaque", " botella bolsa"];
+    intentoAlternativoRef.current =
+      (intentoAlternativoRef.current + 1) % sufijos.length;
+    const consultaVariante = `${base}${sufijos[intentoAlternativoRef.current]}`;
+    setImagenElegidaManualmente(true);
+    void buscarImagenesProducto(consultaVariante, true);
+  }
+
   // Filtrado instantáneo insensible a mayúsculas y tildes/acentos
   const productosFiltrados = useMemo(() => {
     const consulta = normalizarParaBusqueda(busqueda);
@@ -189,23 +454,41 @@ export default function CatalogoProductos({
   }, [costoForm, precioVentaForm]);
 
   function abrirModalCrear() {
+    busquedaImgAbortRef.current?.abort();
+    ultimaConsultaImgRef.current = "";
+    intentoAlternativoRef.current = 0;
     setNombreForm("");
     setCostoForm("");
     setPrecioVentaForm("");
+    setImagenSeleccionada(null);
+    setImagenesSugeridas([]);
+    setBuscandoImagen(false);
+    setImagenElegidaManualmente(false);
     setErrorForm(null);
     setModalFormulario({ tipo: "CREAR" });
   }
 
   function abrirModalEditar(producto: ProductoDTO) {
+    busquedaImgAbortRef.current?.abort();
+    ultimaConsultaImgRef.current = producto.imagenUrl
+      ? producto.nombre.trim().toLowerCase()
+      : "";
+    intentoAlternativoRef.current = 0;
     setNombreForm(producto.nombre);
     setCostoForm(producto.costo.toFixed(2));
     setPrecioVentaForm(producto.precioVenta.toFixed(2));
+    setImagenSeleccionada(producto.imagenUrl);
+    setImagenesSugeridas(producto.imagenUrl ? [producto.imagenUrl] : []);
+    setBuscandoImagen(false);
+    setImagenElegidaManualmente(Boolean(producto.imagenUrl));
     setErrorForm(null);
     setModalFormulario({ tipo: "EDITAR", producto });
   }
 
   function cerrarModalFormulario() {
     if (guardandoForm) return;
+    busquedaImgAbortRef.current?.abort();
+    setBuscandoImagen(false);
     setModalFormulario({ tipo: "CERRADO" });
     setErrorForm(null);
   }
@@ -218,11 +501,11 @@ export default function CatalogoProductos({
         router.refresh();
         return;
       }
-      const datos = (await res.json()) as {
+      const datos = await leerJsonSeguro<{
         ok?: boolean;
         productos?: ProductoDTO[];
-      };
-      if (res.ok && datos.ok && datos.productos) {
+      }>(res);
+      if (res.ok && datos?.ok && datos.productos) {
         setProductos(ordenarAlfabeticamente(datos.productos));
         setErrorCarga(false);
       }
@@ -235,7 +518,7 @@ export default function CatalogoProductos({
 
   async function manejarGuardarProducto(e: FormEvent) {
     e.preventDefault();
-    if (modalFormulario.tipo === "CERRADO") return;
+    if (modalFormulario.tipo === "CERRADO" || guardandoForm) return;
     setErrorForm(null);
 
     const nombreLimpio = nombreForm.trim().replace(/\s+/g, " ");
@@ -258,6 +541,10 @@ export default function CatalogoProductos({
       return;
     }
 
+    // No bloquear por búsqueda de imagen en curso: cancelarla y guardar de inmediato
+    busquedaImgAbortRef.current?.abort();
+    setBuscandoImagen(false);
+
     setGuardandoForm(true);
     const esEdicion = modalFormulario.tipo === "EDITAR";
     const url = esEdicion
@@ -265,14 +552,22 @@ export default function CatalogoProductos({
       : "/api/productos";
     const metodo = esEdicion ? "PATCH" : "POST";
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(
+      () => controller.abort(),
+      TIMEOUT_GUARDADO_MS
+    );
+
     try {
       const res = await fetch(url, {
         method: metodo,
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           nombre: nombreLimpio,
           costo: costoNum,
           precioVenta: ventaNum,
+          imagenUrl: imagenSeleccionada,
         }),
       });
 
@@ -281,15 +576,16 @@ export default function CatalogoProductos({
         return;
       }
 
-      const datos = (await res.json()) as {
+      const datos = await leerJsonSeguro<{
         ok?: boolean;
         producto?: ProductoDTO;
         mensaje?: string;
-      };
+      }>(res);
 
-      if (!res.ok || !datos.ok || !datos.producto) {
+      if (!res.ok || !datos?.ok || !datos.producto) {
         setErrorForm(
-          datos.mensaje ?? "No se pudo guardar el producto. Intenta de nuevo."
+          datos?.mensaje ??
+            "No se pudo guardar el producto en el servidor. Intenta de nuevo."
         );
         return;
       }
@@ -309,23 +605,37 @@ export default function CatalogoProductos({
       mostrarAvisoTemporal(
         esEdicion ? "Producto actualizado" : "Producto agregado"
       );
-    } catch {
-      setErrorForm(
-        "Sin conexión a internet. Revisa tu señal e intenta guardar otra vez."
-      );
+    } catch (err) {
+      if (esErrorTimeout(err)) {
+        setErrorForm(
+          "El servidor tardó demasiado en responder (más de 15 segundos). Verifica tu internet e intenta guardar de nuevo."
+        );
+      } else {
+        setErrorForm(
+          "Sin conexión con el servidor. Revisa tu señal e intenta guardar otra vez."
+        );
+      }
     } finally {
+      window.clearTimeout(timeoutId);
       setGuardandoForm(false);
     }
   }
 
   async function confirmarEliminacionProducto() {
-    if (!productoAEliminar) return;
+    if (!productoAEliminar || eliminando) return;
     setErrorEliminar(null);
     setEliminando(true);
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(
+      () => controller.abort(),
+      TIMEOUT_GUARDADO_MS
+    );
 
     try {
       const res = await fetch(`/api/productos/${productoAEliminar.id}`, {
         method: "DELETE",
+        signal: controller.signal,
       });
 
       if (res.status === 401) {
@@ -333,11 +643,13 @@ export default function CatalogoProductos({
         return;
       }
 
-      const datos = (await res.json()) as { ok?: boolean; mensaje?: string };
+      const datos = await leerJsonSeguro<{ ok?: boolean; mensaje?: string }>(
+        res
+      );
 
       if (!res.ok && res.status !== 404) {
         setErrorEliminar(
-          datos.mensaje ?? "No se pudo eliminar el producto. Intenta otra vez."
+          datos?.mensaje ?? "No se pudo eliminar el producto. Intenta otra vez."
         );
         return;
       }
@@ -346,11 +658,18 @@ export default function CatalogoProductos({
       setProductos((prev) => prev.filter((p) => p.id !== idEliminado));
       setProductoAEliminar(null);
       mostrarAvisoTemporal("Producto eliminado");
-    } catch {
-      setErrorEliminar(
-        "Sin conexión a internet. Revisa tu señal e intenta otra vez."
-      );
+    } catch (err) {
+      if (esErrorTimeout(err)) {
+        setErrorEliminar(
+          "El servidor tardó demasiado en responder. Intenta nuevamente."
+        );
+      } else {
+        setErrorEliminar(
+          "Sin conexión a internet. Revisa tu señal e intenta otra vez."
+        );
+      }
     } finally {
+      window.clearTimeout(timeoutId);
       setEliminando(false);
     }
   }
@@ -544,15 +863,22 @@ export default function CatalogoProductos({
                 key={producto.id}
                 className="rounded-2xl bg-tarjeta border border-slate-200 shadow-sm p-4 sm:p-5"
               >
-                <div className="flex items-start justify-between gap-4">
-                  {/* Nombre y costo discreto */}
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug break-words">
-                      {producto.nombre}
-                    </h2>
-                    <p className="mt-1.5 text-sm font-medium text-slate-500">
-                      Costo: {formatearLempiras(producto.costo)}
-                    </p>
+                <div className="flex items-start justify-between gap-3 sm:gap-4">
+                  {/* Ícono cuadrado limpio a la izquierda + Nombre y costo */}
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <IconoProducto
+                      nombre={producto.nombre}
+                      imagenUrl={producto.imagenUrl}
+                      tamano="lista"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug break-words">
+                        {producto.nombre}
+                      </h2>
+                      <p className="mt-1 text-sm font-medium text-slate-500">
+                        Costo: {formatearLempiras(producto.costo)}
+                      </p>
+                    </div>
                   </div>
 
                   {/* Precio de Venta: elemento MÁS grande y destacado */}
@@ -667,13 +993,91 @@ export default function CatalogoProductos({
                   type="text"
                   value={nombreForm}
                   onChange={(e) => setNombreForm(e.target.value)}
-                  placeholder="Ej. Azúcar 1 lb"
+                  onBlur={manejarBlurNombre}
+                  placeholder="Ej. Coca Cola 3L"
                   maxLength={150}
                   required
                   autoFocus
                   disabled={guardandoForm}
                   className="w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-primario focus:outline-none focus:ring-4 focus:ring-primario/15 px-4 py-3 text-lg font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal"
                 />
+
+                {/* Fila limpia de imagen sugerida debajo del campo Nombre */}
+                {nombreForm.trim().length >= 2 && (
+                  <div className="mt-2.5 rounded-2xl bg-fondo border border-slate-200 p-3 space-y-2.5">
+                    <div className="flex items-center gap-3">
+                      {/* Vista previa de la imagen seleccionada */}
+                      {buscandoImagen && !imagenSeleccionada ? (
+                        <div className="h-14 w-14 shrink-0 rounded-xl border border-slate-200 bg-white flex items-center justify-center">
+                          <span className="h-5 w-5 rounded-full border-2 border-primario border-t-transparent animate-spin" />
+                        </div>
+                      ) : (
+                        <IconoProducto
+                          nombre={nombreForm.trim() || "Vista previa"}
+                          imagenUrl={imagenSeleccionada}
+                          tamano="modal"
+                        />
+                      )}
+
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <p className="text-xs font-bold text-slate-600">
+                          {buscandoImagen
+                            ? "Buscando foto del producto..."
+                            : imagenSeleccionada
+                            ? "Foto seleccionada (toca otra si prefieres):"
+                            : "Sin foto seleccionada"}
+                        </p>
+
+                        {/* Miniaturas sugeridas */}
+                        {imagenesSugeridas.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {imagenesSugeridas.map((url) => (
+                              <MiniaturaSugerida
+                                key={url}
+                                url={url}
+                                seleccionada={imagenSeleccionada === url}
+                                alElegir={() => {
+                                  setImagenSeleccionada(url);
+                                  setImagenElegidaManualmente(true);
+                                }}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Botones discretos: Buscar otra / Sin imagen */}
+                    <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/80">
+                      <button
+                        type="button"
+                        onClick={manejarBuscarOtraImagen}
+                        disabled={buscandoImagen || guardandoForm}
+                        className="rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-primario font-bold text-xs px-3 py-1.5 transition disabled:opacity-50"
+                      >
+                        {buscandoImagen ? "Buscando..." : "Buscar otra"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          busquedaImgAbortRef.current?.abort();
+                          setBuscandoImagen(false);
+                          setImagenSeleccionada(null);
+                          setImagenElegidaManualmente(true);
+                        }}
+                        disabled={guardandoForm}
+                        className={`rounded-lg font-bold text-xs px-3 py-1.5 border transition ${
+                          imagenSeleccionada === null
+                            ? "bg-slate-700 text-white border-slate-700"
+                            : "bg-white hover:bg-slate-100 text-slate-600 border-slate-300"
+                        }`}
+                      >
+                        Sin imagen
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Campo 2: Precio de Costo (L) */}

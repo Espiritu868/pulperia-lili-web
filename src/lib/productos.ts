@@ -5,11 +5,13 @@ export interface ProductoDTO {
   nombre: string;
   costo: number;
   precioVenta: number;
+  imagenUrl: string | null;
   creadoEn: string;
   actualizadoEn: string;
 }
 
 const MAX_MONTO_DECIMAL_10_2 = 99999999.99;
+const MAX_LONGITUD_IMAGEN_URL = 500;
 
 export function serializarProducto(producto: Producto): ProductoDTO {
   return {
@@ -17,6 +19,7 @@ export function serializarProducto(producto: Producto): ProductoDTO {
     nombre: producto.nombre,
     costo: Number(producto.costo),
     precioVenta: Number(producto.precioVenta),
+    imagenUrl: producto.imagenUrl ?? null,
     creadoEn: producto.creadoEn.toISOString(),
     actualizadoEn: producto.actualizadoEn.toISOString(),
   };
@@ -42,6 +45,49 @@ function parsearNumero(valor: unknown): number | null {
   return null;
 }
 
+function validarImagenUrlOpcional(
+  valor: unknown
+): { valido: true; url: string | null } | { valido: false; mensaje: string } {
+  if (valor === undefined || valor === null) {
+    return { valido: true, url: null };
+  }
+
+  if (typeof valor !== "string") {
+    return {
+      valido: false,
+      mensaje: "El formato de la imagen del producto no es válido.",
+    };
+  }
+
+  const limpia = valor.trim();
+  if (limpia.length === 0) {
+    return { valido: true, url: null };
+  }
+
+  if (limpia.length > MAX_LONGITUD_IMAGEN_URL) {
+    return {
+      valido: false,
+      mensaje: "La dirección de la imagen supera el límite de 500 caracteres.",
+    };
+  }
+
+  try {
+    const parsed = new URL(limpia);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return {
+        valido: false,
+        mensaje: "La dirección de la imagen debe iniciar con http:// o https://.",
+      };
+    }
+    return { valido: true, url: limpia };
+  } catch {
+    return {
+      valido: false,
+      mensaje: "La dirección de la imagen no es una URL válida.",
+    };
+  }
+}
+
 export type ResultadoValidacionProducto =
   | {
       valido: true;
@@ -49,6 +95,7 @@ export type ResultadoValidacionProducto =
         nombre: string;
         costo: number;
         precioVenta: number;
+        imagenUrl: string | null;
       };
     }
   | {
@@ -71,8 +118,7 @@ export function validarPayloadProducto(
   if (nombre.length < 2 || nombre.length > 150) {
     return {
       valido: false,
-      mensaje:
-        "El nombre del producto debe tener entre 2 y 150 caracteres.",
+      mensaje: "El nombre del producto debe tener entre 2 y 150 caracteres.",
     };
   }
 
@@ -114,6 +160,14 @@ export function validarPayloadProducto(
     };
   }
 
+  const validacionImagen = validarImagenUrlOpcional(registro.imagenUrl);
+  if (!validacionImagen.valido) {
+    return {
+      valido: false,
+      mensaje: validacionImagen.mensaje,
+    };
+  }
+
   const costo = Math.round(rawCosto * 100) / 100;
   const precioVenta = Math.round(rawPrecioVenta * 100) / 100;
 
@@ -123,6 +177,7 @@ export function validarPayloadProducto(
       nombre,
       costo,
       precioVenta,
+      imagenUrl: validacionImagen.url,
     },
   };
 }
