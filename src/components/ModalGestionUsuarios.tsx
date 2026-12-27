@@ -19,6 +19,7 @@ export interface DispositivoGestionItem {
 interface ModalGestionUsuariosProps {
   abierto: boolean;
   alCerrar: () => void;
+  alActualizarNombreActual?: (nuevoNombre: string) => void;
 }
 
 type AccionSeleccionada = {
@@ -40,6 +41,7 @@ function formatearFechaAcceso(iso: string): string {
 export default function ModalGestionUsuarios({
   abierto,
   alCerrar,
+  alActualizarNombreActual,
 }: ModalGestionUsuariosProps) {
   const router = useRouter();
 
@@ -250,6 +252,10 @@ export default function ModalGestionUsuarios({
         setDispositivos((prev) =>
           prev.map((d) => (d.id === actualizado.id ? actualizado : d))
         );
+        if (actualizado.esActual) {
+          alActualizarNombreActual?.(actualizado.nombre);
+          router.refresh();
+        }
         setAccionActiva(null);
         setOtpEnviado(false);
         setCodigoOtp("");

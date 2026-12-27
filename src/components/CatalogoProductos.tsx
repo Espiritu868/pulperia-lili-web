@@ -15,6 +15,7 @@ import type { ProductoDTO } from "@/lib/productos";
 
 interface CatalogoProductosProps {
   productosIniciales: ProductoDTO[];
+  nombreDispositivo: string;
   errorInicial?: boolean;
 }
 
@@ -200,10 +201,18 @@ function MiniaturaSugerida({
 
 export default function CatalogoProductos({
   productosIniciales,
+  nombreDispositivo,
   errorInicial = false,
 }: CatalogoProductosProps) {
   const router = useRouter();
   const inputBusquedaRef = useRef<HTMLInputElement>(null);
+
+  const [nombreEquipoActual, setNombreEquipoActual] =
+    useState(nombreDispositivo);
+
+  useEffect(() => {
+    setNombreEquipoActual(nombreDispositivo);
+  }, [nombreDispositivo]);
 
   const [productos, setProductos] = useState<ProductoDTO[]>(() =>
     ordenarAlfabeticamente(productosIniciales)
@@ -557,7 +566,7 @@ export default function CatalogoProductos({
       ? producto.nombre.trim().toLowerCase()
       : "";
     offsetBusquedaRef.current = 0;
-    setNombreForm(producto.nombre);
+    setNombreForm(producto.nombre.toUpperCase());
     setCostoForm(producto.costo.toFixed(2));
     setPrecioVentaForm(producto.precioVenta.toFixed(2));
     setImagenSeleccionada(producto.imagenUrl);
@@ -605,7 +614,7 @@ export default function CatalogoProductos({
     if (modalFormulario.tipo === "CERRADO" || guardandoForm) return;
     setErrorForm(null);
 
-    const nombreLimpio = nombreForm.trim().replace(/\s+/g, " ");
+    const nombreLimpio = nombreForm.trim().replace(/\s+/g, " ").toUpperCase();
     if (nombreLimpio.length < 2 || nombreLimpio.length > 150) {
       setErrorForm("Escribe el nombre del producto (mínimo 2 letras).");
       return;
@@ -817,8 +826,11 @@ export default function CatalogoProductos({
                 <h1 className="text-xl sm:text-2xl font-extrabold text-white leading-tight truncate">
                   Pulpería Lili
                 </h1>
-                <p className="text-xs sm:text-sm text-slate-200 font-medium">
+                <p className="text-xs sm:text-sm text-slate-200 font-medium leading-tight">
                   {textoTotalProductos}
+                </p>
+                <p className="text-xs text-white/90 truncate mt-0.5">
+                  Bienvenido {nombreEquipoActual}
                 </p>
               </div>
             </div>
@@ -1157,22 +1169,23 @@ export default function CatalogoProductos({
                   type="text"
                   value={nombreForm}
                   onChange={(e) => {
-                    setNombreForm(e.target.value);
+                    const valorMayusculas = e.target.value.toUpperCase();
+                    setNombreForm(valorMayusculas);
                     if (
                       modalFormulario.tipo === "EDITAR" &&
-                      e.target.value.trim().toLowerCase() !==
+                      valorMayusculas.trim().toLowerCase() !==
                         modalFormulario.producto.nombre.trim().toLowerCase()
                     ) {
                       setBloquearAutoBusqueda(false);
                     }
                   }}
                   onBlur={manejarBlurNombre}
-                  placeholder="Ej. Coca Cola 3L"
+                  placeholder="Ej. COCA COLA 3L"
                   maxLength={150}
                   required
                   autoFocus
                   disabled={guardandoForm}
-                  className="w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-primario focus:outline-none focus:ring-4 focus:ring-primario/15 px-4 py-3 text-lg font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal"
+                  className="w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-primario focus:outline-none focus:ring-4 focus:ring-primario/15 px-4 py-3 text-lg font-bold uppercase text-slate-900 placeholder:normal-case placeholder:text-slate-400 placeholder:font-normal"
                 />
 
                 {/* Fila limpia de imagen sugerida debajo del campo Nombre */}
@@ -1701,6 +1714,9 @@ export default function CatalogoProductos({
       <ModalGestionUsuarios
         abierto={modalUsuariosAbierto}
         alCerrar={() => setModalUsuariosAbierto(false)}
+        alActualizarNombreActual={(nuevoNombre) =>
+          setNombreEquipoActual(nuevoNombre)
+        }
       />
     </div>
   );

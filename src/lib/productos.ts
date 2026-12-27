@@ -113,7 +113,7 @@ export function validarPayloadProducto(
   const registro = body as Record<string, unknown>;
 
   const rawNombre = typeof registro.nombre === "string" ? registro.nombre : "";
-  const nombre = rawNombre.trim().replace(/\s+/g, " ");
+  const nombre = rawNombre.trim().replace(/\s+/g, " ").toUpperCase();
 
   if (nombre.length < 2 || nombre.length > 150) {
     return {

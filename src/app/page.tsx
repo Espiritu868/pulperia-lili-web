@@ -28,6 +28,7 @@ export default async function HomePage() {
   return (
     <CatalogoProductos
       productosIniciales={productosIniciales}
+      nombreDispositivo={dispositivo.nombre}
       errorInicial={errorInicial}
     />
   );
